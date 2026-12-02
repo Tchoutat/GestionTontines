@@ -1,0 +1,509 @@
+// Prisma schema — GCT (Gestion de Comptes de Tontine)
+// MVP : tontine rotative uniquement. Entités Loan/Repayment/SolidarityFund réservées Phase 3.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlatformRole {
+  SUPER_ADMIN
+  ORGANIZER
+  USER
+}
+
+enum GroupType {
+  ROTATIVE
+  FIXED_CAPITAL
+}
+
+enum GroupStatus {
+  DRAFT
+  ACTIVE
+  CLOSED
+}
+
+enum GroupMemberRole {
+  ORGANIZER
+  TREASURER
+  MEMBER
+  AUDITOR
+}
+
+enum GroupMemberStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  EXCLUDED
+}
+
+enum Periodicity {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+  QUARTERLY
+}
+
+enum DrawMode {
+  RANDOM
+  MANUAL
+  AUCTION
+}
+
+enum CycleStatus {
+  SCHEDULED
+  OPEN
+  COLLECTING
+  READY_FOR_DISTRIBUTION
+  DISTRIBUTED
+  CLOSED
+}
+
+enum ContributionStatus {
+  PENDING
+  PARTIAL
+  PAID
+  LATE
+  WAIVED
+}
+
+enum DistributionStatus {
+  PREVIEW
+  CONFIRMED
+  PAID
+  FAILED
+}
+
+enum PaymentMode {
+  MANUAL
+  BANK_TRANSFER
+  MOBILE_MONEY
+  CARD
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  PUSH
+  IN_APP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum PenaltyMovementKind {
+  CREDIT
+  DEBIT
+}
+
+enum SolidarityMovementKind {
+  CREDIT
+  DEBIT
+}
+
+enum CashAccountMovementKind {
+  CREDIT
+  DEBIT
+}
+
+enum SolidarityCaseStatus {
+  OPEN
+  CLOSED
+}
+
+enum SolidarityCaseContribStatus {
+  PENDING
+  PARTIAL
+  PAID
+  LATE
+}
+
+model User {
+  id           String       @id @default(uuid())
+  firstName    String
+  lastName     String
+  email        String       @unique
+  phone        String?
+  passwordHash String
+  totpSecret   String?
+  mfaEnabled   Boolean      @default(false)
+  platformRole PlatformRole @default(USER)
+  photoUrl     String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  groupMembers                GroupMember[]
+  invitationsSent             Invitation[]         @relation("InvitationInviter")
+  refreshTokens               RefreshToken[]
+  notifications               Notification[]
+  auditLogs                   AuditLog[]
+  penaltyMovements            PenaltyMovement[]
+  solidarityMovements         SolidarityMovement[]
+  memberCashMovements         MemberCashMovement[]
+  solidarityCases             SolidarityCase[]
+  paymentDeclarationsReviewed PaymentDeclaration[] @relation("DeclarationReviewer")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Group {
+  id                 String      @id @default(uuid())
+  name               String
+  description        String?
+  photoUrl           String?
+  type               GroupType   @default(ROTATIVE)
+  currency           String      @default("EUR")
+  contributionAmount Decimal     @db.Decimal(14, 2)
+  periodicity        Periodicity
+  startDate          DateTime
+  plannedCycles      Int
+  penaltyRule        Json? // { type: 'NONE'|'FIXED'|'PERCENT'|'EXCLUDE_AFTER', value?: number, maxLates?: number }
+  solidarityPercent  Decimal?    @db.Decimal(5, 2)
+  cashAccountMinimum Decimal?    @db.Decimal(14, 2)
+  drawMode           DrawMode    @default(RANDOM)
+  status             GroupStatus @default(ACTIVE)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  members             GroupMember[]
+  cycles              Cycle[]
+  invitations         Invitation[]
+  penaltyMovements    PenaltyMovement[]
+  solidarityMovements SolidarityMovement[]
+  cashMovements       MemberCashMovement[]
+  solidarityCases     SolidarityCase[]
+  paymentDeclarations PaymentDeclaration[]
+
+  @@index([status])
+}
+
+model GroupMember {
+  id               String            @id @default(uuid())
+  groupId          String
+  userId           String
+  role             GroupMemberRole   @default(MEMBER)
+  beneficiaryOrder Int?
+  status           GroupMemberStatus @default(ACTIVE)
+  isContributor    Boolean           @default(true)
+  joinedAt         DateTime          @default(now())
+  suspendedAt      DateTime?
+  suspensionReason String?
+
+  group                        Group                        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user                         User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contributions                Contribution[]
+  distributions                Distribution[]
+  cyclesAsBeneficiary          Cycle[]                      @relation("CycleBeneficiary")
+  penaltyMovements             PenaltyMovement[]
+  solidarityMovements          SolidarityMovement[]
+  cashMovements                MemberCashMovement[]
+  solidarityCaseContributions  SolidarityCaseContribution[]
+  solidarityCasesAsBeneficiary SolidarityCase[]             @relation("CaseBeneficiary")
+  paymentDeclarations          PaymentDeclaration[]
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+}
+
+model Cycle {
+  id                  String      @id @default(uuid())
+  groupId             String
+  number              Int
+  startDate           DateTime
+  endDate             DateTime
+  status              CycleStatus @default(SCHEDULED)
+  beneficiaryMemberId String?
+  drawSeed            String?
+  drawAt              DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  group         Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  beneficiary   GroupMember?   @relation("CycleBeneficiary", fields: [beneficiaryMemberId], references: [id])
+  contributions Contribution[]
+  distributions Distribution[]
+
+  @@unique([groupId, number])
+  @@index([groupId, status])
+}
+
+model Contribution {
+  id             String             @id @default(uuid())
+  cycleId        String
+  memberId       String
+  amountDue      Decimal            @db.Decimal(14, 2)
+  amountPaid     Decimal            @default(0) @db.Decimal(14, 2)
+  penaltyApplied Decimal            @default(0) @db.Decimal(14, 2)
+  status         ContributionStatus @default(PENDING)
+  paidAt         DateTime?
+  proofUrl       String?
+  notes          String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  cycle        Cycle                @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  member       GroupMember          @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  declarations PaymentDeclaration[]
+
+  @@unique([cycleId, memberId])
+  @@index([memberId])
+  @@index([status])
+}
+
+model Distribution {
+  id                  String             @id @default(uuid())
+  cycleId             String
+  beneficiaryMemberId String
+  amount              Decimal            @db.Decimal(14, 2)
+  mode                PaymentMode        @default(MANUAL)
+  status              DistributionStatus @default(PREVIEW)
+  confirmationToken   String?            @unique
+  paidAt              DateTime?
+  externalRef         String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  cycle       Cycle       @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  beneficiary GroupMember @relation(fields: [beneficiaryMemberId], references: [id])
+
+  @@index([cycleId])
+}
+
+model Invitation {
+  id            String          @id @default(uuid())
+  groupId       String
+  email         String
+  phone         String?
+  role          GroupMemberRole @default(MEMBER)
+  token         String          @unique
+  inviterUserId String
+  expiresAt     DateTime
+  acceptedAt    DateTime?
+  createdAt     DateTime        @default(now())
+
+  group   Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  inviter User  @relation("InvitationInviter", fields: [inviterUserId], references: [id])
+
+  @@index([groupId])
+  @@index([email])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String?
+  payload    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String
+  channel   NotificationChannel
+  type      String
+  subject   String?
+  payload   Json
+  status    NotificationStatus  @default(PENDING)
+  readAt    DateTime?
+  sentAt    DateTime?
+  error     String?
+  createdAt DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([status])
+}
+
+/// Mouvements du fond de caisse individuel d'un membre.
+/// CREDIT = approvisionnement (par le membre ou par l'organisateur).
+/// DEBIT  = prélèvement d'une assistance (ne peut être saisi que par l'organisateur).
+model MemberCashMovement {
+  id                String                  @id @default(uuid())
+  groupId           String
+  memberId          String
+  kind              CashAccountMovementKind
+  amount            Decimal                 @db.Decimal(14, 2)
+  reason            String
+  performedByUserId String
+  createdAt         DateTime                @default(now())
+
+  group       Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  member      GroupMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  performedBy User        @relation(fields: [performedByUserId], references: [id])
+
+  @@index([groupId, createdAt])
+  @@index([memberId, createdAt])
+}
+
+/// Mouvements manuels du fonds de solidarité d'un groupe.
+/// Les crédits automatiques (% des cotisations payées via Group.solidarityPercent)
+/// sont calculés à la volée et ne sont PAS dupliqués ici.
+model SolidarityMovement {
+  id                String                 @id @default(uuid())
+  groupId           String
+  kind              SolidarityMovementKind
+  amount            Decimal                @db.Decimal(14, 2)
+  reason            String
+  performedByUserId String
+  memberId          String?
+  createdAt         DateTime               @default(now())
+
+  group       Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  performedBy User         @relation(fields: [performedByUserId], references: [id])
+  member      GroupMember? @relation(fields: [memberId], references: [id])
+
+  @@index([groupId, createdAt])
+}
+
+/// Mouvements manuels du compte de pénalité d'un groupe.
+/// Pour un CREDIT lié à un membre : `paidAmount` est la portion déjà payée
+/// (initialement 0). La pénalité manuelle est considérée comme réglée quand
+/// paidAmount >= amount.
+model PenaltyMovement {
+  id                String              @id @default(uuid())
+  groupId           String
+  kind              PenaltyMovementKind
+  amount            Decimal             @db.Decimal(14, 2)
+  paidAmount        Decimal             @default(0) @db.Decimal(14, 2)
+  paidAt            DateTime?
+  reason            String
+  performedByUserId String
+  memberId          String?
+  createdAt         DateTime            @default(now())
+
+  group        Group                @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  performedBy  User                 @relation(fields: [performedByUserId], references: [id])
+  member       GroupMember?         @relation(fields: [memberId], references: [id])
+  declarations PaymentDeclaration[]
+
+  @@index([groupId, createdAt])
+}
+
+/// Cas de solidarité ponctuel : l'organisateur fixe un montant à payer par
+/// chaque membre, une échéance et une règle de pénalité. Chaque membre génère
+/// une ligne SolidarityCaseContribution.
+model SolidarityCase {
+  id                  String               @id @default(uuid())
+  groupId             String
+  title               String
+  description         String?
+  amountPerMember     Decimal              @db.Decimal(14, 2)
+  dueDate             DateTime
+  penaltyRule         Json?
+  status              SolidarityCaseStatus @default(OPEN)
+  beneficiaryMemberId String?
+  createdByUserId     String
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  closedAt            DateTime?
+
+  group         Group                        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy     User                         @relation(fields: [createdByUserId], references: [id])
+  beneficiary   GroupMember?                 @relation("CaseBeneficiary", fields: [beneficiaryMemberId], references: [id])
+  contributions SolidarityCaseContribution[]
+
+  @@index([groupId, status])
+  @@index([beneficiaryMemberId])
+}
+
+model SolidarityCaseContribution {
+  id             String                      @id @default(uuid())
+  caseId         String
+  memberId       String
+  amountDue      Decimal                     @db.Decimal(14, 2)
+  amountPaid     Decimal                     @default(0) @db.Decimal(14, 2)
+  penaltyApplied Decimal                     @default(0) @db.Decimal(14, 2)
+  paidAt         DateTime?
+  status         SolidarityCaseContribStatus @default(PENDING)
+  notes          String?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  solidarityCase SolidarityCase       @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  member         GroupMember          @relation(fields: [memberId], references: [id])
+  declarations   PaymentDeclaration[]
+
+  @@unique([caseId, memberId])
+  @@index([caseId])
+}
+
+enum PaymentDeclarationKind {
+  CONTRIBUTION
+  MANUAL_PENALTY
+  CASH_ACCOUNT_TOPUP
+  SOLIDARITY_CASE
+}
+
+enum PaymentDeclarationStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CANCELLED
+}
+
+/// Paiement signalé par un membre (cotisation, pénalité manuelle, cas de solidarité,
+/// ou approvisionnement du fond de caisse), en attente de validation par le trésorier
+/// ou l'organisateur. Seule la confirmation enregistre réellement le paiement — sur
+/// la cotisation, la pénalité, la contribution au cas de solidarité, ou le fond de
+/// caisse selon `kind`. `contributionId`/`penaltyMovementId`/`solidarityCaseContributionId`
+/// restent vides pour `CASH_ACCOUNT_TOPUP`, qui ne vise aucune dette préexistante.
+model PaymentDeclaration {
+  id                           String                   @id @default(uuid())
+  groupId                      String
+  memberId                     String
+  kind                         PaymentDeclarationKind
+  contributionId               String?
+  penaltyMovementId            String?
+  solidarityCaseContributionId String?
+  amount                       Decimal                  @db.Decimal(14, 2)
+  mode                         PaymentMode              @default(MANUAL)
+  paidAt                       DateTime
+  reference                    String?
+  note                         String?
+  status                       PaymentDeclarationStatus @default(PENDING)
+  reviewedByUserId             String?
+  reviewedAt                   DateTime?
+  rejectionReason              String?
+  createdAt                    DateTime                 @default(now())
+  updatedAt                    DateTime                 @updatedAt
+
+  group                      Group                       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  member                     GroupMember                 @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  contribution               Contribution?               @relation(fields: [contributionId], references: [id], onDelete: Cascade)
+  penaltyMovement            PenaltyMovement?            @relation(fields: [penaltyMovementId], references: [id], onDelete: Cascade)
+  solidarityCaseContribution SolidarityCaseContribution? @relation(fields: [solidarityCaseContributionId], references: [id], onDelete: Cascade)
+  reviewedBy                 User?                       @relation("DeclarationReviewer", fields: [reviewedByUserId], references: [id])
+
+  @@index([groupId, status])
+  @@index([memberId])
+}
