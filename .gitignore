@@ -8,5 +8,5 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
-storage/
+/backend/storage/
 .claude/

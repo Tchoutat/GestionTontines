@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+storage
+.env
+.env.local
+*.log
+.idea
+.vscode
