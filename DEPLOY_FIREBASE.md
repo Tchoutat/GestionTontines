@@ -23,12 +23,13 @@ Le frontend et l'API sont servis sous le **même domaine** (celui de Firebase Ho
 ## 1. Base de données (Neon)
 
 1. Créer un projet sur [neon.tech](https://neon.tech).
-2. Copier la **connection string** (format "pooled connection", recommandé pour une app serverless/Cloud Run).
-3. La coller comme `DATABASE_URL` — rien à changer côté Prisma, c'est du Postgres standard.
-4. Appliquer les migrations depuis votre poste (une seule fois, ou à chaque déploiement) :
+2. Sur le tableau de bord du projet, section **Connection Details** : Neon affiche **deux** connection strings (sélecteur Pooled / Direct) — récupérer les deux, elles ne servent pas au même usage :
+   - **Pooled** (hostname avec `-pooler`) : à utiliser comme `DATABASE_URL` de l'app elle-même (Cloud Run) — c'est la bonne pour du trafic serverless/bursty.
+   - **Direct** (hostname sans `-pooler`) : **obligatoire pour les migrations** (`prisma migrate deploy`). La connexion pooled passe par PgBouncer en mode transaction, qui ne supporte pas les opérations de session dont Prisma Migrate a besoin — l'utiliser ici casse les migrations de façon peu explicite (ex. `prepared statement "s0" already exists`).
+3. Appliquer les migrations depuis votre poste (une seule fois, ou à chaque déploiement) — **avec la connection string Direct** :
    ```bash
    cd backend
-   DATABASE_URL="<connection string Neon>" npx prisma migrate deploy
+   DATABASE_URL="<connection string Neon — DIRECT, sans -pooler>" npx prisma migrate deploy
    ```
 
 ## 2. Bucket de stockage (fichiers uploadés)
@@ -48,7 +49,7 @@ gcloud run deploy gct-backend \
   --region us-central1 \
   --allow-unauthenticated \
   --set-env-vars NODE_ENV=production,STORAGE_DRIVER=gcs,STORAGE_GCS_BUCKET=<projet>-uploads \
-  --set-env-vars DATABASE_URL="<connection string Neon>" \
+  --set-env-vars DATABASE_URL="<connection string Neon — POOLED, avec -pooler>" \
   --set-env-vars JWT_ACCESS_SECRET="<secret aléatoire>",JWT_REFRESH_SECRET="<autre secret>" \
   --set-env-vars INTERNAL_JOBS_SECRET="<secret aléatoire>" \
   --set-env-vars FRONTEND_URL="https://<projet>.web.app"
