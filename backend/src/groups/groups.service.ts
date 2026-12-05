@@ -228,7 +228,7 @@ export class GroupsService {
       },
       members: {
         total: group.members.length,
-        active: group.members.filter((m) => m.status === 'ACTIVE' && m.isContributor).length,
+        active: group.members.filter((m) => m.status === 'ACTIVE').length,
       },
       currentCycle: currentCycle
         ? {
